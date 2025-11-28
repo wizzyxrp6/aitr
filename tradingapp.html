@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI Signal Login</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Configure Tailwind for custom colors/fonts -->
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'primary': '#059669', // Emerald Green for a trust/growth feel
+                        'primary-dark': '#047857',
+                        'secondary': '#facc15', // Amber for highlights
+                        'background': '#0f172a', // Slate 900
+                        'card': '#1e293b', // Slate 800
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                }
+            }
+        }
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+    </style>
+</head>
+<body class="bg-background min-h-screen flex items-center justify-center p-4 font-sans text-white">
+
+    <div id="app-container" class="w-full max-w-md">
+
+        <!-- Loading / Initializing State -->
+        <div id="loading-state" class="text-center p-8 hidden">
+            <svg class="animate-spin h-8 w-8 text-primary mx-auto" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+            </svg>
+            <p class="mt-4 text-sm text-slate-400">Initializing App and Authenticating...</p>
+        </div>
+
+        <!-- Auth Form Container -->
+        <div id="auth-form-container" class="bg-card p-8 md:p-10 rounded-xl shadow-2xl transition-all duration-300 transform scale-100 opacity-0 hidden">
+            <h1 id="form-title" class="text-3xl font-extrabold text-white mb-6 text-center">Sign In</h1>
+
+            <form id="auth-form" onsubmit="event.preventDefault(); handleFormSubmit();" class="space-y-6">
+                <!-- Email Input -->
+                <div>
+                    <label for="email" class="block text-sm font-medium text-slate-300 mb-1">Email Address</label>
+                    <input type="email" id="email" name="email" required placeholder="name@example.com" class="w-full px-4 py-3 bg-slate-700 border border-slate-600 rounded-lg focus:ring-primary focus:border-primary placeholder-slate-400 text-sm transition duration-150">
+                </div>
+
+                <!-- Password Input -->
+                <div>
+                    <label for="password" class="block text-sm font-medium text-slate-300 mb-1">Password</label>
+                    <input type="password" id="password" name="password" required placeholder="••••••••" class="w-full px-4 py-3 bg-slate-700 border border-slate-600 rounded-lg focus:ring-primary focus:border-primary placeholder-slate-400 text-sm transition duration-150">
+                </div>
+
+                <!-- Submit Button -->
+                <button type="submit" id="submit-button" class="w-full py-3 bg-primary hover:bg-primary-dark text-white font-semibold rounded-lg shadow-lg transition duration-200 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-card">
+                    Sign In
+                </button>
+            </form>
+
+            <!-- Error Message Box -->
+            <div id="message-box" class="mt-4 p-3 bg-red-800/30 border border-red-700 text-red-300 rounded-lg text-sm hidden"></div>
+
+            <!-- Toggle Auth Mode -->
+            <div class="mt-6 text-center text-sm">
+                <p class="text-slate-400">
+                    <span id="toggle-prompt">Don't have an account?</span>
+                    <button id="toggle-button" onclick="toggleAuthMode()" class="text-secondary hover:text-amber-300 font-medium ml-1 transition duration-150 focus:outline-none">
+                        Sign Up
+                    </button>
+                </p>
+            </div>
+        </div>
+
+        <!-- Main App Content (Shown after successful login) -->
+        <div id="main-app-content" class="bg-card p-8 md:p-10 rounded-xl shadow-2xl hidden">
+            <h2 class="text-3xl font-extrabold text-primary mb-4 text-center">Welcome Back!</h2>
+            <p class="text-slate-300 mb-6 text-center">Your Chart Analysis AI is ready.</p>
+
+            <div class="bg-slate-700 p-4 rounded-lg text-sm mb-6">
+                <p class="text-slate-400 font-medium">Current User ID:</p>
+                <p id="user-id-display" class="break-all text-white mt-1 font-mono"></p>
+            </div>
+
+            <button onclick="handleSignOut()" class="w-full py-3 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-lg transition duration-200">
+                Sign Out
+            </button>
+        </div>
+
+    </div>
+
+    <script type="module">
+        // Firebase Imports
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // setLogLevel('Debug'); // Uncomment for verbose Firebase logs
+
+        // --- Global Variables (Provided by Canvas) ---
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        // --- Firebase Initialization ---
+        let app;
+        let auth;
+        let db;
+        let isAuthReady = false;
+        let currentUserId = null;
+
+        if (Object.keys(firebaseConfig).length > 0) {
+            app = initializeApp(firebaseConfig);
+            auth = getAuth(app);
+            db = getFirestore(app);
+        } else {
+            console.error("Firebase configuration is missing. Authentication features will be disabled.");
+        }
+
+        // --- DOM Elements ---
+        const loadingState = document.getElementById('loading-state');
+        const authFormContainer = document.getElementById('auth-form-container');
+        const mainAppContent = document.getElementById('main-app-content');
+        const formTitle = document.getElementById('form-title');
+        const submitButton = document.getElementById('submit-button');
+        const togglePrompt = document.getElementById('toggle-prompt');
+        const toggleButton = document.getElementById('toggle-button');
+        const messageBox = document.getElementById('message-box');
+        const authForm = document.getElementById('auth-form');
+        const userIdDisplay = document.getElementById('user-id-display');
+
+        let isSignInMode = true; // State for the form mode
+
+        // --- Utility Functions ---
+
+        function showMessage(message, isError = true) {
+            messageBox.textContent = message;
+            messageBox.className = `mt-4 p-3 rounded-lg text-sm ${isError ? 'bg-red-800/30 border border-red-700 text-red-300' : 'bg-primary-dark/30 border border-primary text-primary-light'}`;
+            messageBox.classList.remove('hidden');
+        }
+
+        function hideMessage() {
+            messageBox.classList.add('hidden');
+        }
+
+        function setFormLoading(isLoading) {
+            submitButton.disabled = isLoading;
+            submitButton.textContent = isLoading ? (isSignInMode ? 'Signing In...' : 'Signing Up...') : (isSignInMode ? 'Sign In' : 'Sign Up');
+        }
+
+        // --- Auth Mode Toggle ---
+        window.toggleAuthMode = function() {
+            isSignInMode = !isSignInMode;
+            if (isSignInMode) {
+                formTitle.textContent = 'Sign In';
+                submitButton.textContent = 'Sign In';
+                togglePrompt.textContent = "Don't have an account?";
+                toggleButton.textContent = "Sign Up";
+            } else {
+                formTitle.textContent = 'Sign Up';
+                submitButton.textContent = 'Sign Up';
+                togglePrompt.textContent = "Already have an account?";
+                toggleButton.textContent = "Sign In";
+            }
+            hideMessage();
+        };
+
+        // --- Auth Submission Handler ---
+        window.handleFormSubmit = async function() {
+            if (!auth) {
+                showMessage("Authentication services are not available.", true);
+                return;
+            }
+
+            hideMessage();
+            setFormLoading(true);
+
+            const email = authForm.email.value;
+            const password = authForm.password.value;
+
+            try {
+                if (isSignInMode) {
+                    await signInWithEmailAndPassword(auth, email, password);
+                } else {
+                    await createUserWithEmailAndPassword(auth, email, password);
+                }
+                // AuthStateChanged listener will handle the UI update
+            } catch (error) {
+                let errorMessage = "An unknown error occurred.";
+                console.error("Auth Error:", error);
+
+                if (error.code) {
+                    // Firebase specific error messages
+                    switch (error.code) {
+                        case 'auth/user-not-found':
+                        case 'auth/wrong-password':
+                            errorMessage = 'Invalid email or password.';
+                            break;
+                        case 'auth/email-already-in-use':
+                            errorMessage = 'This email is already registered. Please sign in.';
+                            break;
+                        case 'auth/weak-password':
+                            errorMessage = 'Password should be at least 6 characters.';
+                            break;
+                        default:
+                            errorMessage = error.message;
+                    }
+                }
+                showMessage(errorMessage, true);
+                setFormLoading(false);
+            }
+        };
+
+        // --- Sign Out Handler ---
+        window.handleSignOut = async function() {
+            if (auth) {
+                try {
+                    await signOut(auth);
+                } catch (error) {
+                    console.error("Sign Out Error:", error);
+                }
+            }
+        };
+
+
+        // --- Authentication Status Observer ---
+        async function authenticateUser() {
+            if (!auth) return;
+
+            if (initialAuthToken) {
+                // 1. Try signing in with the provided custom token (Canvas environment)
+                try {
+                    await signInWithCustomToken(auth, initialAuthToken);
+                } catch (error) {
+                    console.error("Custom token sign-in failed. Falling back to anonymous.", error);
+                    // Fall through to anonymous if custom token fails
+                    try {
+                        await signInAnonymously(auth);
+                    } catch (anonError) {
+                         console.error("Anonymous sign-in failed.", anonError);
+                    }
+                }
+            } else {
+                // 2. If no token, sign in anonymously for basic access
+                 try {
+                    await signInAnonymously(auth);
+                } catch (anonError) {
+                     console.error("Anonymous sign-in failed.", anonError);
+                }
+            }
+        }
+
+        function initializeAppUI() {
+             // 1. Show loading state initially
+            loadingState.classList.remove('hidden');
+            authFormContainer.classList.add('opacity-0', 'scale-95');
+
+            // 2. Start the authentication process
+            if (auth) {
+                // Listen for any auth state changes (login, logout, token check)
+                onAuthStateChanged(auth, (user) => {
+                    isAuthReady = true;
+                    loadingState.classList.add('hidden');
+
+                    if (user) {
+                        // User is signed in
+                        currentUserId = user.uid;
+                        userIdDisplay.textContent = currentUserId;
+                        authFormContainer.classList.add('hidden');
+                        mainAppContent.classList.remove('hidden');
+                    } else {
+                        // User is signed out (or anonymous, but we show the form for email/pass login)
+                        currentUserId = null;
+                        mainAppContent.classList.add('hidden');
+                        authFormContainer.classList.remove('hidden');
+                        authFormContainer.classList.remove('opacity-0', 'scale-95');
+                    }
+                });
+
+                // Run the initial authentication logic
+                authenticateUser();
+            } else {
+                loadingState.classList.add('hidden');
+                showMessage("Authentication is disabled due to missing configuration.", true);
+            }
+        }
+
+        // Start the application flow
+        window.onload = initializeAppUI;
+
+    </script>
+
+</body>
+</html>
